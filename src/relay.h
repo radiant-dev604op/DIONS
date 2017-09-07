@@ -3,6 +3,7 @@
 
 #include "interface_crypt.h"
 #include "coordinate.h"
+#include "coordinate_patch.h"
 
 class Relay : InterfaceCrypt
 {

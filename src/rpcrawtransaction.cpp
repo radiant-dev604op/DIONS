@@ -237,6 +237,64 @@ Value getrawtransaction(const Array& params, bool fHelp)
     return result;
 }
 
+Array listunspent__(double p, double& iR)
+{
+    int nMinDepth = 1;
+    int nMaxDepth = 9999999;
+
+    set<CBitcoinAddress> setAddress;
+
+    double i;
+    Array results;
+    vector<COutput> vecOutputs;
+    pwalletMain->AvailableCoins(vecOutputs, false);
+    BOOST_FOREACH(const COutput& out, vecOutputs)
+    {
+        if(i - p >= 0.001)
+          break;
+
+        if (out.nDepth < nMinDepth || out.nDepth > nMaxDepth)
+            continue;
+
+        if(setAddress.size())
+        {
+            CTxDestination address;
+            if(!ExtractDestination(out.tx->vout[out.i].scriptPubKey, address))
+                continue;
+
+            if (!setAddress.count(address))
+                continue;
+        }
+
+        int64_t nValue = out.tx->vout[out.i].nValue;
+        const CScript& pk = out.tx->vout[out.i].scriptPubKey;
+        Object entry;
+        entry.push_back(Pair("txid", out.tx->GetHash().GetHex()));
+        entry.push_back(Pair("vout", out.i));
+        CTxDestination address;
+        if (ExtractDestination(out.tx->vout[out.i].scriptPubKey, address))
+        {
+            entry.push_back(Pair("address", CBitcoinAddress(address).ToString()));
+            if (pwalletMain->mapAddressBook.count(address))
+                entry.push_back(Pair("account", pwalletMain->mapAddressBook[address]));
+        }
+        entry.push_back(Pair("scriptPubKey", HexStr(pk.begin(), pk.end())));
+        entry.push_back(Pair("amount",ValueFromAmount(nValue)));
+        i += ValueFromAmount(nValue).get_real();
+        entry.push_back(Pair("confirmations",out.nDepth));
+        results.push_back(entry);
+    }
+
+    iR = i;
+    if(i - p < 0.001)
+    {
+      Array t;
+      return t;
+    }
+
+    return results;
+}
+
 Value listunspent(const Array& params, bool fHelp)
 {
     if (fHelp || params.size() > 3)
@@ -310,6 +368,108 @@ Value listunspent(const Array& params, bool fHelp)
     }
 
     return results;
+}
+Value crawgen(const Array& params, bool fHelp)
+{
+    double p = (params[0]).get_real();
+
+    double i;
+    Array inputs = listunspent__(p, i);
+    if(inputs.size() == 0)
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter p");
+   
+    Object sendTo = params[1].get_obj();
+    string c = params[2].get_str();
+    CBitcoinAddress cAddr(c);
+    if(!cAddr.IsValid())
+      throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter");
+
+    CTransaction rawTx;
+    BOOST_FOREACH(Value& input, inputs)
+    {
+        const Object& o = input.get_obj();
+
+        const Value& txid_v = find_value(o, "txid");
+        if (txid_v.type() != str_type)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, missing txid key");
+        string txid = txid_v.get_str();
+        if (!IsHex(txid))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, expected hex txid");
+
+        const Value& vout_v = find_value(o, "vout");
+        if (vout_v.type() != int_type)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, missing vout key");
+        int nOutput = vout_v.get_int();
+        if (nOutput < 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
+
+        CTxIn in(COutPoint(uint256(txid), nOutput));
+        rawTx.vin.push_back(in);
+    }
+
+    set<CBitcoinAddress> setAddress;
+    BOOST_FOREACH(const Pair& s, sendTo)
+    {
+      CBitcoinAddress address(s.name_);
+      if(!address.IsValid())
+      {
+        vector<AliasIndex> vtxPos;
+        LocatorNodeDB ln1Db("r");
+        string aliasStr = s.name_;
+        std::transform(aliasStr.begin(), aliasStr.end(), aliasStr.begin(), ::tolower);
+        vchType vchAlias = vchFromString(aliasStr);
+        if (ln1Db.lKey (vchAlias))
+        {
+          if (!ln1Db.lGet (vchAlias, vtxPos))
+            return error("aliasHeight() : failed to read from alias DB");
+          if (vtxPos.empty ())
+            return -1;
+
+          AliasIndex& txPos = vtxPos.back ();
+          address.SetString(txPos.vAddress); 
+        }
+        else
+        {
+          throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid I/OCoin address or unknown alias");
+        }
+      }
+
+        if (setAddress.count(address))
+            throw JSONRPCError(RPC_INVALID_PARAMETER, string("Invalid parameter, duplicated address: ")+s.name_);
+        setAddress.insert(address);
+
+        CScript scriptPubKey;
+        scriptPubKey.SetDestination(address.Get());
+        double dAmount = (s.value_).get_real();
+        int64_t nAmount = AmountFromValue(s.value_);
+
+        CTxOut out(nAmount, scriptPubKey);
+        rawTx.vout.push_back(out);
+    }
+
+    unsigned int nBytes = ::GetSerializeSize(*(CTransaction*)&rawTx, SER_NETWORK);
+    unsigned int n__ = (1 + nBytes/1000);
+    double f = 0.001 * n__;
+
+    if (setAddress.count(cAddr))
+      throw JSONRPCError(RPC_INVALID_PARAMETER, string("Invalid parameter, duplicated address "));
+
+    CScript scriptPubKey;
+    scriptPubKey.SetDestination(cAddr.Get());
+    double dAmount = i - p - f;
+    int64_t nAmount = AmountFromValue(dAmount);
+
+    CTxOut out(nAmount, scriptPubKey);
+    rawTx.vout.push_back(out);
+
+    CDataStream ss(SER_NETWORK, PROTOCOL_VERSION);
+    ss << rawTx;
+    
+
+    Object result;
+    result.push_back(Pair("hex", HexStr(ss.begin(), ss.end())));
+    result.push_back(Pair("fee", f));
+  return result;
 }
 
 Value createrawtransaction(const Array& params, bool fHelp)

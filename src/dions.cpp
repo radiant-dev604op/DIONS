@@ -44,6 +44,8 @@ std::map<vchType, uint256> mapLocator;
 std::map<vchType, set<uint256> > mapState;
 std::map<vchType, set<uint256> > k1Export;
 
+static int linkSet(vector<vchType>, CBlockIndex*, CDiskTxPos&, const string&, LocatorNodeDB&);
+
 #ifdef GUI
 extern std::map<uint160, vchType> mapLocatorHashes;
 #endif
@@ -5873,6 +5875,29 @@ bool aliasTx(const CTransaction& tx, int& op, int& nOut, vector<vector<unsigned 
 
     return found;
 }
+
+int linkSet(vector<vchType> v, CBlockIndex* p, CDiskTxPos& txPos, const string& s, LocatorNodeDB& ln1)
+{
+  if(aliasHeight(v[0]) != -1)
+  {
+    vector<unsigned char> vchValue;
+    vector<AliasIndex> vtxPos;
+    int nHeight;
+    uint256 hash;
+    AliasIndex txPos2;
+    txTrace(txPos, vchValue, hash, nHeight);
+    txPos2.nHeight = p->nHeight;
+    txPos2.vValue = vchValue;
+    txPos2.vAddress = s;
+    txPos2.txPos = txPos;
+    vtxPos.push_back(txPos2);
+    if(!ln1.lPut(v[0], vtxPos))
+      return -1;
+  }
+
+  return 0;
+}
+
 bool aliasTxValue(const CTransaction& tx, vector<unsigned char>& value)
 {
     vector<vector<unsigned char> > vvch;
@@ -6404,9 +6429,6 @@ ConnectInputsPost(map<uint256, CTxIndex>& mapTestPool,
                 }
             }
 
-            nPrevHeight = aliasHeight(vvchArgs[0]);
-            if(nPrevHeight >= 0 && pindexBlock->nHeight - nPrevHeight < scaleMonitor())
-                return error("ConnectInputsPost() : decryptAlias on an unexpired alias");
             nDepth = CheckTransactionAtRelativeDepth(pindexBlock, vTxindex[nInput], MIN_SET_DEPTH);
 
             if((fBlock || fMiner) && nDepth >= 0 && nDepth < MIN_SET_DEPTH)
@@ -6483,18 +6505,10 @@ ConnectInputsPost(map<uint256, CTxIndex>& mapTestPool,
               }
             }
 
-            vector<unsigned char> vchValue;
-            int nHeight;
-            uint256 hash;
-            txTrace(txPos, vchValue, hash, nHeight);
-            AliasIndex txPos2;
-            txPos2.nHeight = pindexBlock->nHeight;
-            txPos2.vValue = vchValue;
-            txPos2.vAddress = a1;
-            txPos2.txPos = txPos;
-            vtxPos.push_back(txPos2);
-            if(!ln1Db.lPut(vvchArgs[0], vtxPos))
-              return error("ConnectInputsPost() : failed to write to alias DB");
+          if(linkSet(vvchArgs, pindexBlock, txPos, a1, ln1Db) == -1)
+          {
+            printf("link set %s\n", stringFromVch(vvchArgs[0]));
+          }
         }
 
         if(op != OP_ALIAS_ENCRYPTED)

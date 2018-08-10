@@ -46,7 +46,7 @@ std::map<vchType, set<uint256> > mapState;
 std::map<vchType, set<uint256> > k1Export;
 
 void xsc(CBlockIndex*);
-
+static bool vclose(string&,string&);
 static int linkSet(vector<vchType>, CBlockIndex*, CDiskTxPos&, const string&, LocatorNodeDB&);
 
 CScript aliasStrip(const CScript& scriptIn);
@@ -934,7 +934,7 @@ Value publicKeys(const Array& params, bool fHelp)
     return oRes;
 }
 
-bool isMyAddress(string addrStr)
+bool hk(string addrStr)
 {
   cba r(addrStr);
   if(!r.IsValid())
@@ -987,7 +987,7 @@ Value decryptedMessageList(const Array& params, bool fHelp)
 
             string myAddr;
             string fKey;
-            if(isMyAddress(stringFromVch(vchSender)))
+            if(hk(stringFromVch(vchSender)))
             {
               myAddr = stringFromVch(vchSender);
               fKey = stringFromVch(vchRecipient);
@@ -7362,40 +7362,56 @@ Value projection(const Array& params, bool fHelp)
         {
             const __wx__Tx& tx = item.second;
 
-            vchType vchSender, vchRecipient, vchEncryptedMessage, ivVch, vchSig;
+            vchType vchV0, vchV1, vchEncryptedMessage, ivVch, vchSig;
             int nOut;
-            if(!tx.proj(nOut, vchSender, vchRecipient, vchEncryptedMessage, ivVch, vchSig))
+            if(!tx.proj(nOut, vchV0, vchV1, vchEncryptedMessage, ivVch, vchSig))
             {
               continue;
             }
 
             const int nHeight = tx.GetHeightInMainChain();
 
-            string myAddr;
+            string trans;
             string fKey;
-            if(isMyAddress(stringFromVch(vchSender)))
+            string v0=stringFromVch(vchV0);
+            string v1=stringFromVch(vchV1);
+            if(hk(v0))
             {
-              myAddr = stringFromVch(vchSender);
-              fKey = stringFromVch(vchRecipient);
+              trans = stringFromVch(vchV0);
+              fKey = stringFromVch(vchV1);
+            }
+            else if(hk(v1))
+            {
+              trans = stringFromVch(vchV0);
+              fKey = stringFromVch(vchV1);
             }
             else
             {
-              myAddr = stringFromVch(vchRecipient);
-              fKey = stringFromVch(vchSender);
+              string w;
+              if(vclose(v0,w))
+              {
+                trans=w;
+                fKey=v0;
+              }
+              else if(vclose(v1,w))
+              {
+                trans=w;
+                fKey=v1;
+              }
             }
 
             Object aliasObj;
-            aliasObj.push_back(Pair("sender", stringFromVch(vchSender)));
-            aliasObj.push_back(Pair("recipient", stringFromVch(vchRecipient)));
+           
+            aliasObj.push_back(Pair("sender", stringFromVch(vchV0)));
+            aliasObj.push_back(Pair("recipient", stringFromVch(vchV1)));
             aliasObj.push_back(Pair("encrypted_message", stringFromVch(vchEncryptedMessage)));
             string t = DateTimeStrFormat(tx.GetTxTime());
             aliasObj.push_back(Pair("time", t));
 
 
             string rsaPrivKey;
-            string recipient = stringFromVch(vchRecipient);
 
-            cba r(myAddr);
+            cba r(trans);
             if(!r.IsValid())
             {
               continue;
@@ -7423,7 +7439,7 @@ Value projection(const Array& params, bool fHelp)
             {
               vchType aesKeyBase64EncryptedVch;
               vchType pub_key = pubKey.Raw();
-              if(pk(myAddr, fKey, pub_key, aesKeyBase64EncryptedVch))
+              if(pk(trans, fKey, pub_key, aesKeyBase64EncryptedVch))
               {
                 string aesKeyBase64Encrypted = stringFromVch(aesKeyBase64EncryptedVch);
 
@@ -7455,8 +7471,8 @@ Value projection(const Array& params, bool fHelp)
 
             oRes.push_back(aliasObj);
 
-            mapAliasVchInt[vchSender] = nHeight;
-            aliasMapVchObj[vchSender] = aliasObj;
+            mapAliasVchInt[vchV0] = nHeight;
+            aliasMapVchObj[vchV0] = aliasObj;
         }
       }
       LEAVE_CRITICAL_SECTION(pwalletMain->cs_wallet)
@@ -7465,4 +7481,132 @@ Value projection(const Array& params, bool fHelp)
 
 
     return oRes;
+}
+
+bool collx(const CTransaction& t)
+{
+  if (t.nVersion != CTransaction::DION_TX_VERSION)
+    return false;
+
+  std::vector<vchType> vvchArgs;
+  int op;
+  int nOut;
+
+  if(!aliasTx(t, op, nOut, vvchArgs))
+    return false;
+
+  if(op != OP_MAP_PROJECT)
+    return false;
+
+  std::string s(vvchArgs[0].begin(), vvchArgs[0].end());
+  std::string r(vvchArgs[1].begin(), vvchArgs[1].end());
+  std::string e(vvchArgs[2].begin(), vvchArgs[2].end());
+  std::string iv128Base64(stringFromVch(vvchArgs[3]));
+  std::string sig(stringFromVch(vvchArgs[4]));
+
+
+  string w;
+  if(vclose(s, w) || vclose(r, w))
+  return true;
+  
+  return false;
+}
+
+bool vclose(string& v, string& w)
+{
+    std::map<vchType, int> mapAliasVchInt;
+    std::map<vchType, Object> aliasMapVchObj;
+
+    Array oRes;
+    ENTER_CRITICAL_SECTION(cs_main)
+    {
+      ENTER_CRITICAL_SECTION(pwalletMain->cs_wallet)
+      {
+        BOOST_FOREACH(PAIRTYPE(const uint256, __wx__Tx)& item,
+                      pwalletMain->mapWallet)
+          {
+            const __wx__Tx& tx = item.second;
+
+            vchType vchS, vchR, vchKey, vchAes, vchSig;
+            int nOut;
+            if(!tx.vtx(nOut, vchS, vchR, vchKey, vchAes, vchSig))
+              continue;
+
+            string keySenderAddr = stringFromVch(vchS);
+            cba r(keySenderAddr);
+            CKeyID keyID;
+            r.GetKeyID(keyID);
+            CKey key;
+            bool imported=false;
+            if(!pwalletMain->GetKey(keyID, key))
+            {
+              imported=true;
+            }
+
+            const int nHeight = tx.GetHeightInMainChain();
+            if(nHeight == -1)
+              continue;
+            assert(nHeight >= 0);
+
+            string recipient = stringFromVch(vchR);
+
+            Object aliasObj;
+            aliasObj.push_back(Pair("sender", stringFromVch(vchS)));
+
+            
+            aliasObj.push_back(Pair("recipient", recipient));
+            if(imported)
+              aliasObj.push_back(Pair("status", "imported"));
+            else
+              aliasObj.push_back(Pair("status", "exported"));
+
+            vchType k;
+            k.reserve(vchS.size() + vchR.size());
+            k.insert(k.end(), vchR.begin(), vchR.end());
+            k.insert(k.end(), vchS.begin(), vchS.end());
+            if(k1Export.count(k) && k1Export[k].size())
+            {
+              aliasObj.push_back(Pair("pending", "true"));
+            }
+            
+            aliasObj.push_back(Pair("confirmed", "false"));
+
+            aliasObj.push_back(Pair("key", stringFromVch(vchKey)));
+            aliasObj.push_back(Pair("aes256_encrypted", stringFromVch(vchAes)));
+            aliasObj.push_back(Pair("signature", stringFromVch(vchSig)));
+            string a;
+            if(atod(stringFromVch(vchS), a) == 0)
+              aliasObj.push_back(Pair("alias", a));
+            oRes.push_back(aliasObj);
+        }
+      }
+      LEAVE_CRITICAL_SECTION(pwalletMain->cs_wallet)
+    }
+    LEAVE_CRITICAL_SECTION(cs_main)
+
+    for(unsigned int i=0; i<oRes.size(); i++)
+    {
+       Object& o = oRes[i].get_obj();
+
+       string s = o[0].value_.get_str();
+       string r = o[1].value_.get_str();
+       string status = o[2].value_.get_str();
+       for(unsigned int j=i+1; j<oRes.size(); j++)
+       {
+         Object& o1 = oRes[j].get_obj();
+         if(s == o1[1].value_.get_str() && r == o1[0].value_.get_str())
+         {
+           if(s == v)
+           {
+             w=r; return true;
+           }
+           else if(r == v) 
+           {
+             w=s; return true;
+           }
+         }
+       }
+    }
+
+    return false;
 }

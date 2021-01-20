@@ -4,7 +4,7 @@
 #include<QAction>
 #include<QEvent>
 
-#include "bitcoingui.h"
+#include "iocoingui.h"
 class Watcher : public QObject
 {
     Q_OBJECT

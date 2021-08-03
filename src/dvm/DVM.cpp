@@ -205,7 +205,7 @@ owning_bytes_ref DVM::exec(u256& _io_gas, ExtVMFace& _ext, OnOpFunc const& _onOp
     m_io_gas_p = &_io_gas;
     m_io_gas = uint64_t(_io_gas);
     m_ext = &_ext;
-    m_schedule = &m_ext->evmSchedule();
+    m_schedule = &m_ext->dvmSchedule();
     m_onOp = _onOp;
     m_onFail = &DVM::onOperation; // this results in operations that fail being logged twice in the trace
     m_PC = 0;
